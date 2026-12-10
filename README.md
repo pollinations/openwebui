@@ -32,7 +32,7 @@ paid from the signed-in user's own wallet.
 | `.github/workflows/deploy.yml` | Checks pull requests; deploys the existing Worker from `production` |
 | `scripts/verify.mjs` | Checks both production addresses and their database health |
 
-No Dockerfile. Cloudflare cannot pull `ghcr.io`, so the upstream `-slim` image is
+No Dockerfile. Cloudflare cannot pull `ghcr.io`, so the upstream standard image is
 pushed once to `registry.cloudflare.com` and referenced from `wrangler.jsonc`.
 Deploys then need no Docker, locally or in CI.
 
@@ -43,7 +43,8 @@ Production and staging use separate databases. Container disk is ephemeral.
 Uploaded files kept only on that disk need to be uploaded again after a restart.
 
 RAG embeds locally with the bundled `sentence-transformers/all-MiniLM-L6-v2`
-(`RAG_EMBEDDING_ENGINE` unset). RAG, image and audio all authenticate with a
+(`RAG_EMBEDDING_ENGINE` unset). From 0.11.4 the `-slim` image no longer ships
+local models, so we run the standard image. RAG, image and audio all authenticate with a
 single static key rather than the per-user OAuth token the chat connection uses,
 so pointing them at gen would bill every user's documents to one wallet. The
 cost is a ~90 MB model download onto the ephemeral disk after a restart.
@@ -160,7 +161,7 @@ chats and users too. No container restart, no per-chat migration.
 
 ```bash
 # Requires access to a Docker daemon.
-npm run push-image -- 0.11.3
+npm run push-image -- 0.11.4
 # then bump containers[].image in wrangler.jsonc (both envs)
 ```
 

@@ -6,12 +6,12 @@
 # Containers regardless of the host architecture.
 set -euo pipefail
 
-VERSION=${1:-0.11.3}
+VERSION=${1:-0.11.4}
 ACCOUNT_ID=b6ec751c0862027ba269faf7029b2501
 # The OAuth login spans two accounts; pin the one the apps deploy to.
 export CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID
-SOURCE="ghcr.io/open-webui/open-webui:v${VERSION}-slim"
-TARGET="open-webui:${VERSION}-slim"
+SOURCE="ghcr.io/open-webui/open-webui:v${VERSION}"
+TARGET="open-webui:${VERSION}"
 
 docker pull --platform linux/amd64 "$SOURCE"
 docker tag "$SOURCE" "$TARGET"
