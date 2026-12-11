@@ -12,9 +12,10 @@ the consent screen mints a budgeted `sk_` which Open WebUI forwards to
 `gen.pollinations.ai` per user (`auth_type: system_oauth`), so every chat is
 paid from the signed-in user's own wallet.
 
-- Public: https://openwebui.pollinations.app (alias https://openwebui.myceli.ai)
-- Legacy: https://openwebui.pollinations.ai redirects to the public hostname.
-- Staging: https://openwebui-staging.elliot-b6e.workers.dev
+- Public: https://openwebui.pollinations.app
+- Legacy: https://openwebui.pollinations.ai and https://openwebui.myceli.ai
+  redirect there (Cloudflare redirect rules).
+- Staging: https://openwebui-staging.braverock-ffa107ac.swedencentral.azurecontainerapps.io
 - Login: OAuth 2.1 code + PKCE against the environment's Enter URL. Public
   client, no secret. Discovery is the RFC 8414 document; Pollinations serves no
   `openid-configuration` alias.
@@ -23,33 +24,37 @@ paid from the signed-in user's own wallet.
 
 | File | Role |
 |------|------|
-| `worker.js` | Container class with every Open WebUI setting as env vars, plus a keepalive cron |
-| `ui-defaults.js` | Pinned models, prompt suggestions and banner new users see first |
+| `config.js` | Both targets and the Container App: every Open WebUI setting as env vars |
+| `ui-defaults.js` | Pinned models and prompt suggestions new users see first |
+| `scripts/deploy.mjs` | Create or update the Container App and its Blob Storage role |
 | `scripts/apply-ui-defaults.mjs` | Write those defaults into an existing database through the admin API |
-| `wrangler.jsonc` | Container (pre-built image), custom domains, staging env |
-| `scripts/push-image.sh` | Mirror the upstream image into the Cloudflare registry |
-| `scripts/push-secrets.mjs` | Push `secrets/secrets.vars.json` (sops) to the Worker |
-| `.github/workflows/deploy.yml` | Checks pull requests; deploys the existing Worker from `production` |
-| `scripts/verify.mjs` | Checks both production addresses and their database health |
+| `scripts/azure-setup.sh` | One-time network, storage and environment setup (already done) |
+| `scripts/verify.mjs` | Checks production health and the legacy redirects |
 
-No Dockerfile. Cloudflare cannot pull `ghcr.io`, so the upstream `-slim` image is
-pushed once to `registry.cloudflare.com` and referenced from `wrangler.jsonc`.
-Deploys then need no Docker, locally or in CI.
+No Dockerfile: Azure Container Apps pulls the upstream
+`ghcr.io/open-webui/open-webui` image named in `config.js`.
 
 ## State
 
-Users, chats, configuration, and pgvector indexes live in Azure PostgreSQL.
-Production and staging use separate databases. Container disk is ephemeral.
-Uploaded files kept only on that disk need to be uploaded again after a restart.
+Everything runs in Azure Sweden Central, in one Container Apps environment
+(`cae-openwebui`) on the `vnet-openwebui` network. The apps reach both
+PostgreSQL servers through private endpoints, so the database firewalls never
+need an app address.
+
+- Users, chats, configuration and pgvector indexes: Azure PostgreSQL
+  (`pollinations-openwebui-prod`, staging on `pollinations-openwebui-canary`).
+- Uploaded files: Blob Storage (`stopenwebuisweden`, one container per
+  target), written with the app's managed identity, so there is no storage key.
+- One replica, always on: Open WebUI keeps websocket state in memory.
 
 RAG embeds locally with the bundled `sentence-transformers/all-MiniLM-L6-v2`
 (`RAG_EMBEDDING_ENGINE` unset). RAG, image and audio all authenticate with a
 single static key rather than the per-user OAuth token the chat connection uses,
-so pointing them at gen would bill every user's documents to one wallet. The
-cost is a ~90 MB model download onto the ephemeral disk after a restart.
+so pointing them at gen would bill every user's documents to one wallet.
 
-Runtime secrets already stored on each Cloudflare Worker (the encrypted backup
-is `secrets/secrets.vars.json`, with separate production and staging sections):
+Runtime secrets live encrypted in `secrets/secrets.vars.json` (sops), with
+separate production and staging sections, and become Container App secrets on
+deploy:
 
 - `WEBUI_SECRET_KEY`: session signing key. Changing it logs everyone out.
 - `DATABASE_URL`: Postgres connection string (staging uses its own database).
@@ -81,11 +86,9 @@ nothing. Change the stored row instead, or use the admin API where one exists
 (`POST /api/v1/retrieval/embedding/update` both writes the config and rebuilds
 the in-memory embedding function, which a bare `UPDATE` does not):
 
-```bash
-ssh community-monitor "sudo docker exec openwebui-postgres \
-  psql -U openwebui -d openwebui -c \
-  \"select key, value::text from config where key = 'tool_server.connections';\""
-```
+The database only accepts connections from inside the Azure network. Run SQL
+from the app itself, for example `az containerapp exec -g rg-openwebui-production
+-n openwebui --command bash`, then Python with `psycopg2` and `DATABASE_URL`.
 
 ## What a new user sees
 
@@ -97,42 +100,33 @@ minute:
   not pinned any, and new chats open on `openai/gpt-5.4-nano`. The rest of the
   picker keeps the order gen serves it in.
 - Four prompt suggestions replace the upstream ones.
-- A dismissible banner links directly to the user's balance and top-up pages.
 - No "share to Open WebUI Community" button (it uploads chats to openwebui.com)
   and no arena models.
 
-Edit `ui-defaults.js` to change them. `worker.js` seeds them as env vars, which
+Edit `ui-defaults.js` to change them. `config.js` seeds them as env vars, which
 Open WebUI reads only while the setting is missing (see above), so a database
 that has already booted keeps the old values. Apply them with the admin API
 instead; an admin key or JWT is needed, and the script reads each form before
 changing it so `DEFAULT_MODEL_METADATA` (builtin tools off) is not reset:
 
 ```bash
-OWUI_URL=https://openwebui.pollinations.app OWUI_ENTER_URL=https://enter.pollinations.ai OWUI_TOKEN=<admin key> node scripts/apply-ui-defaults.mjs
+OWUI_URL=https://openwebui.pollinations.app OWUI_TOKEN=<admin key> node scripts/apply-ui-defaults.mjs
 ```
 
 No restart is needed; users see the change on their next page load. A user's
 own pins and settings are not overwritten.
 
-## Restarting the container
+## Restarting the app
 
-`envVars` on the Container class are applied when the container *starts*, and a
-`wrangler deploy` does not restart a running instance (nor does a shorter
-`sleepAfter`). To force a fresh container, delete the container application and
-deploy again. Users, chats and configuration remain in Postgres; uploaded
-files on the ephemeral disk are lost, so check for files before restarting:
+A deploy that changes the app's settings or image starts a new revision; the
+old one keeps serving until the new one passes its health check. A deploy that
+changes only a secret does not restart anything. Restart the revision then:
 
 ```bash
-npx wrangler containers list                     # find the app id
-npx wrangler containers delete <ID>
-npx wrangler deploy --env staging                # retry once; the first
-                                                 # attempt after a delete can
-                                                 # fail on the durable object
+az containerapp revision restart -g rg-openwebui-production -n openwebui \
+  --revision "$(az containerapp show -g rg-openwebui-production -n openwebui \
+  --query properties.latestRevisionName -o tsv)"
 ```
-
-The new container cold-starts in a few minutes while it pulls the ~1.5 GB image.
-For production the deploy half must run through this repository’s
-`Deploy / Cloudflare production` GitHub Actions workflow on `production`.
 
 ## Tool servers
 
@@ -158,58 +152,41 @@ chats and users too. No container restart, no per-chat migration.
 
 ## Update the image
 
-```bash
-# Requires access to a Docker daemon.
-npm run push-image -- 0.11.3
-# then bump containers[].image in wrangler.jsonc (both envs)
-```
+Bump `IMAGE` in `config.js`, deploy staging, check it, then deploy production.
 
 ## Development and deployment
 
 ```bash
-npm ci --ignore-scripts
 npm test
-npm run check -- --env=""          # production dry run, no deployment
-npm run check -- --env staging     # staging dry run, no deployment
-npm run verify                    # read-only production health checks
+npm run deploy:staging    # needs sops and az, logged in to the subscription
+npm run deploy            # production
+npm run verify            # read-only production checks
 ```
 
-Changes go through a pull request into `main`, then a separate promotion pull
-request from `main` to `production`. A push to `production` deploys automatically;
-manual runs must also select `production`. Pull requests and `main` only run
-checks. Production deployment always runs through GitHub Actions.
+Changes go through a pull request into `main`; CI runs `npm test`. Deploys run
+from a maintainer machine with the Azure CLI until a CI identity exists. Deploy
+staging first and check `/health`, `/health/db`, sign-in, a chat and a file
+upload.
 
-The `production` GitHub environment needs `CLOUDFLARE_API_TOKEN` for the existing
-Cloudflare account and Worker. Restrict that environment to the `production`
-branch. The check job has no deployment credential; the deployment job installs
-locked dependencies with lifecycle scripts disabled and exposes the token only
-to Wrangler. The account ID is public configuration in the workflow.
+The custom domain `openwebui.pollinations.app` is bound to the production
+Container App with a managed certificate. Its Cloudflare DNS record is proxied;
+the `pollinations.app` zone keeps an exact `openwebui.pollinations.app/*` route
+with no Worker so Gen's wildcard route does not catch it.
 
-Ordinary deploys retain the Worker’s existing `DATABASE_URL` and
-`WEBUI_SECRET_KEY`. For an approved database connection change, use the
-production workflow's `sync_database_url` and `cutover_test_ip` inputs.
-Verify the app's database connection before dispatching without inputs to
-restore general access.
+### Rolling back
 
-Staging uses its own configuration and database. After deploying with
-`npm run deploy:staging`, check `/health` and `/health/db` on its staging URL.
+- **A bad change on Azure:** check out the last good commit of this repository
+  and run `npm run deploy` (or `deploy:staging`) again. Don't reactivate old
+  revisions: the first one, made by `az containerapp create`, has no settings
+  or secrets.
+- There is no rollback to Cloudflare. The old Worker runs 0.11.3, which has a
+  [session-token theft vulnerability](https://github.com/open-webui/open-webui/security/advisories/GHSA-vpq8-f445-hcq7)
+  and cannot read uploads stored in Azure Blob Storage.
 
-The Cloudflare `pollinations.app` zone has an exact `openwebui.pollinations.app/*`
-route with no Worker assigned. It lets the Open WebUI custom domain handle
-requests to that hostname while Gen serves its wildcard route.
+### After the cutover
 
-Run `npm run verify -- --redirect` to check both live hostnames and the legacy
-redirect.
-
-To roll back a code change, revert it through `main` and promote the revert to
-`production`. An immediate Worker rollback requires a recorded version that
-uses the current Azure database.
-
-## Placement
-
-Production Cloudflare containers are constrained to `ENAM`. Azure PostgreSQL
-runs in Sweden Central. If Cloudflare replaces the container, verify its egress
-address and the Azure PostgreSQL firewall rule, then check `/health/db`.
+Delete the Cloudflare Worker and close public access to both databases; the
+apps reach them through the private endpoints. Commands are at the end of `scripts/azure-setup.sh`.
 
 ## Login requirements on the Pollinations side
 

@@ -44,7 +44,10 @@ test("legacy redirect must be permanent and preserve the chat URL", async () => 
         location = canonical + "/c/example";
         await assert.rejects(verifyRedirect(source, canonical + path));
         status = 302;
-        await assert.rejects(verifyRedirect(source, canonical + path), /permanent redirect/);
+        await assert.rejects(
+            verifyRedirect(source, canonical + path),
+            /permanent redirect/,
+        );
     } finally {
         await new Promise((resolve) => server.close(resolve));
     }
