@@ -179,19 +179,14 @@ with no Worker so Gen's wildcard route does not catch it.
   and run `npm run deploy` (or `deploy:staging`) again. Don't reactivate old
   revisions: the first one, made by `az containerapp create`, has no settings
   or secrets.
-- **Back to Cloudflare** (only while the old `openwebui` Worker still exists and
-  the database still allows its egress IPs): in the `pollinations.app` zone delete
-  the `openwebui` CNAME, then add `openwebui.pollinations.app` back as a custom
-  domain of the Worker. Data is shared, so nothing needs copying. The Worker runs
-  0.11.3; 0.11.4 has no database migrations, so both read the same schema.
-- Once the Worker is deleted and the database is private (below), Azure is the
-  only way back; roll back by redeploying an earlier commit.
+- There is no rollback to Cloudflare. The old Worker runs 0.11.3, which has a
+  [session-token theft vulnerability](https://github.com/open-webui/open-webui/security/advisories/GHSA-vpq8-f445-hcq7)
+  and cannot read uploads stored in Azure Blob Storage.
 
 ### After the cutover
 
-When production has been quiet for a day, delete the Cloudflare Worker and close
-public access to both databases; the apps reach them through the private
-endpoints. Commands are at the end of `scripts/azure-setup.sh`.
+Delete the Cloudflare Worker and close public access to both databases; the
+apps reach them through the private endpoints. Commands are at the end of `scripts/azure-setup.sh`.
 
 ## Login requirements on the Pollinations side
 

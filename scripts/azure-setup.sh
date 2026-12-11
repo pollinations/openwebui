@@ -42,8 +42,8 @@ az containerapp env create -g $rg -n cae-openwebui -l $loc --enable-workload-pro
 # After the cutover: the apps use the private endpoints, so close the public side.
 for server in pollinations-openwebui-prod pollinations-openwebui-canary; do
     server_rg=$(az postgres flexible-server list --query "[?name=='$server'].resourceGroup" -o tsv)
-    for rule in $(az postgres flexible-server firewall-rule list -g "$server_rg" --name "$server" --query "[].name" -o tsv); do
-        az postgres flexible-server firewall-rule delete -g "$server_rg" --name "$server" --rule-name "$rule" --yes
+    for rule in $(az postgres flexible-server firewall-rule list -g "$server_rg" --server-name "$server" --query "[].name" -o tsv); do
+        az postgres flexible-server firewall-rule delete -g "$server_rg" --server-name "$server" --name "$rule" --yes
     done
     az postgres flexible-server update -g "$server_rg" --name "$server" --public-access Disabled
 done
