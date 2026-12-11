@@ -1,4 +1,4 @@
-// What a new Open WebUI user sees first. worker.js seeds these as env vars on
+// What a new Open WebUI user sees first. config.js seeds these as env vars on
 // a fresh database; scripts/apply-ui-defaults.mjs writes the same values into
 // an existing one.
 
@@ -35,16 +35,5 @@ export const PROMPT_SUGGESTIONS = [
         title: ["Teach me something", "in five minutes"],
         content:
             "Pick a topic you think I'd enjoy, teach me the key idea in five short paragraphs, then quiz me with three questions.",
-    },
-];
-
-// Chats are billed to the signed-in user's own wallet: say so once.
-export const banners = (enterUrl) => [
-    {
-        id: "own-pollen",
-        type: "info",
-        content: `Chats and generations use your own Pollen. [Check your balance](${enterUrl}/pollen) or [top up](${enterUrl}/top-up).`,
-        dismissible: true,
-        timestamp: 0,
     },
 ];

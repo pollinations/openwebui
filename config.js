@@ -1,55 +1,69 @@
-import { env as workerEnv } from "cloudflare:workers";
-import { Container, getContainer } from "@cloudflare/containers";
-import { banners, PINNED_MODELS, PROMPT_SUGGESTIONS } from "./ui-defaults.js";
+import { PINNED_MODELS, PROMPT_SUGGESTIONS } from "./ui-defaults.js";
 
-const DATABASE_URL = required("DATABASE_URL");
-const CONTAINER_NAME =
-    new URL(DATABASE_URL).hostname ===
-    "pollinations-openwebui-prod.postgres.database.azure.com"
-        ? "app"
-        : "primary";
-const WEBUI_URL = required("WEBUI_URL");
-const GEN_URL = required("GEN_URL");
+const SUBSCRIPTION = "7725a3f5-6483-4079-ba51-a317aa4fc09e";
+export const ENVIRONMENT = `/subscriptions/${SUBSCRIPTION}/resourceGroups/rg-openwebui-production/providers/Microsoft.App/managedEnvironments/cae-openwebui`;
+export const IMAGE = "ghcr.io/open-webui/open-webui:v0.11.4";
+export const STORAGE_ACCOUNT = "stopenwebuisweden";
 
-function required(name) {
-    const value = workerEnv[name];
-    if (!value) {
-        throw new Error(`Missing required Worker var or secret: ${name}`);
-    }
-    return value;
-}
+// One Container Apps environment in Sweden Central, next to both databases.
+// It reaches them through private endpoints, so their firewalls never need
+// this app's address.
+export const TARGETS = {
+    production: {
+        app: "openwebui",
+        resourceGroup: "rg-openwebui-production",
+        container: "openwebui-production",
+        WEBUI_URL: "https://openwebui.pollinations.app",
+        GEN_URL: "https://gen.pollinations.ai/v1",
+        ENTER_URL: "https://enter.pollinations.ai",
+        MCP_URL: "https://mcp.pollinations.ai/",
+        API_TYPE: "chat_completions",
+        MODEL_IDS: [],
+        OAUTH_CLIENT_ID: "pk_NVZ2LTQeblbbw1P8",
+    },
+    staging: {
+        app: "openwebui-staging",
+        resourceGroup: "rg-openwebui-staging",
+        container: "openwebui-staging",
+        WEBUI_URL:
+            "https://openwebui-staging.braverock-ffa107ac.swedencentral.azurecontainerapps.io",
+        GEN_URL: "https://staging.gen.pollinations.ai/v1",
+        ENTER_URL: "https://staging.enter.pollinations.ai",
+        // No production MCP connection in the staging instance.
+        MCP_URL: "",
+        API_TYPE: "responses",
+        MODEL_IDS: [],
+        OAUTH_CLIENT_ID: "pk_sF4w5mlijzIgoCeh",
+    },
+};
 
 /**
  * Open WebUI with Pollinations as its only login provider. The consent-minted
  * sk_ is forwarded to gen.pollinations.ai per user (auth_type system_oauth),
  * so every chat is paid from the signed-in user's own wallet.
  *
- * Container disk is ephemeral, so all state lives in Postgres (DATABASE_URL,
- * which also hosts the pgvector store). Uploaded files are still local and do
- * not survive a container restart; move them to R2 (STORAGE_PROVIDER=s3) when
- * that matters.
+ * All state lives in Postgres (DATABASE_URL, which also hosts the pgvector
+ * store) and in Blob Storage (uploads), so a replaced replica loses nothing.
  */
-export class OpenWebUIContainer extends Container {
-    defaultPort = 8080;
-    requiredPorts = [8080];
-    sleepAfter = "30m";
-    envVars = {
-        PORT: "8080",
-        WEBUI_URL,
-        WEBUI_SECRET_KEY: required("WEBUI_SECRET_KEY"),
-        DATABASE_URL,
+export function settings(t) {
+    return {
+        WEBUI_URL: t.WEBUI_URL,
         VECTOR_DB: "pgvector",
+        // Uploads go to Blob Storage with the app's managed identity: no key.
+        STORAGE_PROVIDER: "azure",
+        AZURE_STORAGE_ENDPOINT: `https://${STORAGE_ACCOUNT}.blob.core.windows.net`,
+        AZURE_STORAGE_CONTAINER_NAME: t.container,
 
         // Login: Pollinations OAuth 2.1 (code + PKCE S256, public client).
         // OAUTH_CLIENT_SECRET must stay empty: authlib then uses token auth
         // "none" and sends client_id in the body, which /api/oauth/token needs.
         ENABLE_OAUTH_SIGNUP: "true",
         OAUTH_PROVIDER_NAME: "Pollinations",
-        OAUTH_CLIENT_ID: required("OAUTH_CLIENT_ID"),
+        OAUTH_CLIENT_ID: t.OAUTH_CLIENT_ID,
         OAUTH_CLIENT_SECRET: "",
         OAUTH_CODE_CHALLENGE_METHOD: "S256",
-        OPENID_PROVIDER_URL: `${required("ENTER_URL")}/.well-known/oauth-authorization-server`,
-        OPENID_REDIRECT_URI: `${WEBUI_URL}/oauth/oidc/callback`,
+        OPENID_PROVIDER_URL: `${t.ENTER_URL}/.well-known/oauth-authorization-server`,
+        OPENID_REDIRECT_URI: `${t.WEBUI_URL}/oauth/oidc/callback`,
         OAUTH_SCOPES: "profile",
         OAUTH_USERNAME_CLAIM: "name",
         OAUTH_EMAIL_CLAIM: "email",
@@ -74,7 +88,6 @@ export class OpenWebUIContainer extends Container {
         DEFAULT_MODELS: PINNED_MODELS[0],
         DEFAULT_PINNED_MODELS: PINNED_MODELS.join(","),
         DEFAULT_PROMPT_SUGGESTIONS: JSON.stringify(PROMPT_SUGGESTIONS),
-        WEBUI_BANNERS: JSON.stringify(banners(required("ENTER_URL"))),
         // This is a shared host: no "share to Open WebUI Community" button
         // (it uploads chats to openwebui.com), and no blind-comparison arena.
         ENABLE_COMMUNITY_SHARING: "false",
@@ -88,7 +101,7 @@ export class OpenWebUIContainer extends Container {
         // Model backend: gen.pollinations.ai, bearer = the user's OAuth sk_.
         ENABLE_OLLAMA_API: "false",
         ENABLE_RESPONSES_API_STATEFUL: "false",
-        OPENAI_API_BASE_URLS: GEN_URL,
+        OPENAI_API_BASE_URLS: t.GEN_URL,
         OPENAI_API_KEYS: "",
         OPENAI_API_CONFIGS: JSON.stringify({
             0: {
@@ -96,8 +109,8 @@ export class OpenWebUIContainer extends Container {
                 auth_type: "system_oauth",
                 key: "",
                 prefix_id: "",
-                api_type: required("API_TYPE"),
-                model_ids: required("MODEL_IDS"),
+                api_type: t.API_TYPE,
+                model_ids: t.MODEL_IDS,
                 connection_type: "external",
                 tags: [],
             },
@@ -122,10 +135,10 @@ export class OpenWebUIContainer extends Container {
         // empty config table; afterwards the stored row wins and editing this
         // does nothing (Config.seed_defaults inserts missing keys only).
         TOOL_SERVER_CONNECTIONS: JSON.stringify(
-            workerEnv.MCP_URL
+            t.MCP_URL
                 ? [
                       {
-                          url: workerEnv.MCP_URL,
+                          url: t.MCP_URL,
                           path: "",
                           type: "mcp",
                           auth_type: "system_oauth",
@@ -166,58 +179,57 @@ export class OpenWebUIContainer extends Container {
     };
 }
 
-function openwebui(env) {
-    return getContainer(env.OPENWEBUI, CONTAINER_NAME);
+/** The Container App, in the shape `az containerapp create --yaml` takes. */
+export function containerApp(t, secrets) {
+    const env = Object.entries(settings(t)).map(([name, value]) => ({
+        name,
+        value: String(value),
+    }));
+    env.push(
+        { name: "WEBUI_SECRET_KEY", secretRef: "webui-secret-key" },
+        { name: "DATABASE_URL", secretRef: "database-url" },
+    );
+    const health = (type, failureThreshold) => ({
+        type,
+        httpGet: { path: "/health", port: 8080 },
+        periodSeconds: 10,
+        failureThreshold,
+    });
+    return {
+        location: "swedencentral",
+        identity: { type: "SystemAssigned" },
+        properties: {
+            environmentId: ENVIRONMENT,
+            workloadProfileName: "Consumption",
+            configuration: {
+                activeRevisionsMode: "Single",
+                ingress: {
+                    external: true,
+                    targetPort: 8080,
+                    transport: "auto",
+                },
+                secrets: [
+                    {
+                        name: "webui-secret-key",
+                        value: secrets.WEBUI_SECRET_KEY,
+                    },
+                    { name: "database-url", value: secrets.DATABASE_URL },
+                ],
+            },
+            template: {
+                containers: [
+                    {
+                        name: "openwebui",
+                        image: IMAGE,
+                        resources: { cpu: 1, memory: "2Gi" },
+                        env,
+                        // First boot runs migrations and loads the embedding model.
+                        probes: [health("Startup", 60), health("Liveness", 6)],
+                    },
+                ],
+                // One replica: Open WebUI keeps websocket state in memory.
+                scale: { minReplicas: 1, maxReplicas: 1 },
+            },
+        },
+    };
 }
-
-export default {
-    async fetch(request, env) {
-        const url = new URL(request.url);
-        if (
-            env.OPENWEBUI_CUTOVER_IP &&
-            request.headers.get("CF-Connecting-IP") !== env.OPENWEBUI_CUTOVER_IP &&
-            !(request.method === "GET" && (url.pathname === "/health" || url.pathname === "/health/db"))
-        ) {
-            return new Response("Open WebUI is temporarily unavailable while we move its database. Please try again shortly.", {
-                status: 503,
-                headers: { "Cache-Control": "no-store", "Retry-After": "300" },
-            });
-        }
-        if (!env.OPENWEBUI_CUTOVER_IP && url.hostname === "openwebui.pollinations.ai") {
-            url.protocol = "https:";
-            url.hostname = new URL(WEBUI_URL).hostname;
-            url.port = "";
-            return Response.redirect(url.href, 308);
-        }
-        const response = await openwebui(env).fetch(request);
-        if (response.webSocket) return response;
-        // Send the full chat URL as the referrer when a user follows a link
-        // out of a chat, so enter's top-up and key pages can bring them back
-        // to that chat. The browser default would send the origin only.
-        const headers = new Headers(response.headers);
-        headers.set("Referrer-Policy", "no-referrer-when-downgrade");
-        return new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers,
-        });
-    },
-
-    // Keepalive: a request every 5 minutes resets sleepAfter.
-    async scheduled(_controller, env, ctx) {
-        ctx.waitUntil(
-            openwebui(env)
-                .fetch(new Request(`${WEBUI_URL}/health`))
-                .then((response) => {
-                    if (!response.ok) {
-                        console.warn(
-                            `Open WebUI health returned ${response.status}`,
-                        );
-                    }
-                })
-                .catch((error) => {
-                    console.error("Open WebUI health check failed", error);
-                }),
-        );
-    },
-};
