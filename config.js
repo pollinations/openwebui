@@ -189,9 +189,9 @@ export function containerApp(t, secrets) {
         { name: "WEBUI_SECRET_KEY", secretRef: "webui-secret-key" },
         { name: "DATABASE_URL", secretRef: "database-url" },
     );
-    const health = (type, failureThreshold) => ({
+    const probe = (type, path, failureThreshold) => ({
         type,
-        httpGet: { path: "/health", port: 8080 },
+        httpGet: { path, port: 8080 },
         periodSeconds: 10,
         failureThreshold,
     });
@@ -224,7 +224,13 @@ export function containerApp(t, secrets) {
                         resources: { cpu: 1, memory: "2Gi" },
                         env,
                         // First boot runs migrations and loads the embedding model.
-                        probes: [health("Startup", 60), health("Liveness", 6)],
+                        // /health always answers once the server runs; /ready also needs
+                        // finished startup and a working database, so traffic waits for both.
+                        probes: [
+                            probe("Startup", "/health", 60),
+                            probe("Liveness", "/health", 6),
+                            probe("Readiness", "/ready", 3),
+                        ],
                     },
                 ],
                 // One replica: Open WebUI keeps websocket state in memory.
