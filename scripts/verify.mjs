@@ -21,28 +21,26 @@ export async function verifyRedirect(url, expectedLocation) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const canonical = "https://openwebui.pollinations.app";
-    const origins = [canonical, "https://openwebui.myceli.ai"];
-    for (const origin of origins) {
-        for (const path of ["/health", "/health/db"]) {
-            const url = `${origin}${path}`;
-            for (let attempt = 1; ; attempt++) {
-                try {
-                    await verifyHealth(url);
-                    console.log(`Healthy: ${url}`);
-                    break;
-                } catch (error) {
-                    if (attempt === 12) throw error;
-                    await new Promise((resolve) => setTimeout(resolve, 5_000));
-                }
+    for (const path of ["/health", "/health/db"]) {
+        const url = `${canonical}${path}`;
+        for (let attempt = 1; ; attempt++) {
+            try {
+                await verifyHealth(url);
+                console.log(`Healthy: ${url}`);
+                break;
+            } catch (error) {
+                if (attempt === 12) throw error;
+                await new Promise((resolve) => setTimeout(resolve, 5_000));
             }
         }
     }
-    if (process.argv.includes("--redirect")) {
-        const path = "/c/cutover-verification?source=legacy";
-        await verifyRedirect(
-            `https://openwebui.pollinations.ai${path}`,
-            `${canonical}${path}`,
-        );
-        console.log("Verified the legacy hostname redirects with its path and query.");
+    // Cloudflare redirect rules send the old hostnames to the canonical one.
+    const path = "/c/cutover-verification?source=legacy";
+    for (const legacy of [
+        "https://openwebui.pollinations.ai",
+        "https://openwebui.myceli.ai",
+    ]) {
+        await verifyRedirect(`${legacy}${path}`, `${canonical}${path}`);
+        console.log(`Redirects with its path and query: ${legacy}`);
     }
 }
