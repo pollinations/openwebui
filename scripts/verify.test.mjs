@@ -2,7 +2,21 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { containerApp, TARGETS } from "../config.js";
 import { verifyCors, verifyHealth, verifyRedirect } from "./verify.mjs";
+
+for (const target of Object.values(TARGETS)) {
+    test(`${target.app} limits CORS to its own origin`, () => {
+        const { containers } = containerApp(target, {}).properties.template;
+        const origin = new URL(target.WEBUI_URL).origin;
+        assert.deepEqual(
+            containers[0].env.filter(
+                ({ name }) => name === "CORS_ALLOW_ORIGIN",
+            ),
+            [{ name: "CORS_ALLOW_ORIGIN", value: origin }],
+        );
+    });
+}
 
 test("health verification requires a successful, healthy JSON response", async () => {
     let status = 200;
@@ -55,6 +69,7 @@ test("legacy redirect must be permanent and preserve the chat URL", async () => 
 
 test("CORS verification requires the foreign origin to be refused", async () => {
     let status;
+    let body;
     let echoOrigin;
     const server = createServer((request, response) => {
         if (echoOrigin) {
@@ -64,20 +79,21 @@ test("CORS verification requires the foreign origin to be refused", async () => 
             );
         }
         response.writeHead(status);
-        response.end();
+        response.end(body);
     }).listen(0, "127.0.0.1");
     await once(server, "listening");
     const url = `http://127.0.0.1:${server.address().port}/api/v1/auths/`;
     const origin = "https://other.example";
     try {
-        [status, echoOrigin] = [400, false];
+        const refused = "Disallowed CORS origin";
+        [status, body, echoOrigin] = [400, refused, false];
         await verifyCors(url, origin);
-        [status, echoOrigin] = [200, true];
+        [status, body, echoOrigin] = [200, "OK", true];
         await assert.rejects(verifyCors(url, origin), /HTTP 200/);
-        [status, echoOrigin] = [400, true];
+        [status, body, echoOrigin] = [400, refused, true];
         await assert.rejects(verifyCors(url, origin), /CORS allows/);
-        [status, echoOrigin] = [502, false];
-        await assert.rejects(verifyCors(url, origin), /HTTP 502/);
+        [status, body, echoOrigin] = [400, "Bad Request", false];
+        await assert.rejects(verifyCors(url, origin), /HTTP 400/);
     } finally {
         await new Promise((resolve) => server.close(resolve));
     }
