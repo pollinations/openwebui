@@ -19,6 +19,26 @@ export async function verifyRedirect(url, expectedLocation) {
     assert.equal(response.headers.get("location"), expectedLocation);
 }
 
+// Open WebUI's CORS middleware refuses a preflight from an origin it does not
+// allow with a 400 and no Access-Control-Allow-Origin header.
+export async function verifyCors(url, foreignOrigin) {
+    const response = await fetch(url, {
+        method: "OPTIONS",
+        headers: {
+            Origin: foreignOrigin,
+            "Access-Control-Request-Method": "GET",
+        },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+    });
+    assert.equal(response.status, 400, `${url}: HTTP ${response.status}`);
+    assert.equal(
+        response.headers.get("access-control-allow-origin"),
+        null,
+        `${url}: CORS allows ${foreignOrigin}`,
+    );
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const canonical = "https://openwebui.pollinations.app";
     for (const path of ["/health", "/health/db"]) {
@@ -34,6 +54,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
             }
         }
     }
+    await verifyCors(
+        `${canonical}/api/v1/auths/`,
+        "https://cors-check.pollinations.app",
+    );
+    console.log("CORS refuses a foreign origin");
     // Cloudflare redirect rules send the old hostnames to the canonical one.
     const path = "/c/cutover-verification?source=legacy";
     for (const legacy of [
