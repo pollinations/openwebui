@@ -19,8 +19,7 @@ export async function verifyRedirect(url, expectedLocation) {
     assert.equal(response.headers.get("location"), expectedLocation);
 }
 
-// Open WebUI's CORS middleware refuses a preflight from an origin it does not
-// allow with a 400 and no Access-Control-Allow-Origin header.
+// A proxy error also lacks the header, so require Open WebUI's own refusal.
 export async function verifyCors(url, foreignOrigin) {
     const response = await fetch(url, {
         method: "OPTIONS",
@@ -31,7 +30,11 @@ export async function verifyCors(url, foreignOrigin) {
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
     });
-    assert.equal(response.status, 400, `${url}: HTTP ${response.status}`);
+    assert.equal(
+        await response.text(),
+        "Disallowed CORS origin",
+        `${url}: HTTP ${response.status}`,
+    );
     assert.equal(
         response.headers.get("access-control-allow-origin"),
         null,
