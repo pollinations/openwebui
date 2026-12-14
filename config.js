@@ -48,6 +48,11 @@ export const TARGETS = {
 export function settings(t) {
     return {
         WEBUI_URL: t.WEBUI_URL,
+        // Only the app itself may make credentialed cross-origin requests, over
+        // HTTP and Socket.IO. The upstream default "*" echoes any Origin with
+        // credentials allowed, and every *.pollinations.app site is same-site
+        // with this host, so the session cookie goes along with its requests.
+        CORS_ALLOW_ORIGIN: t.WEBUI_URL,
         VECTOR_DB: "pgvector",
         // Uploads go to Blob Storage with the app's managed identity: no key.
         STORAGE_PROVIDER: "azure",
