@@ -196,8 +196,10 @@ apps reach them through the private endpoints. Commands are at the end of `scrip
 - `OAUTH_CLIENT_SECRET` stays empty. With a secret, authlib switches to Basic
   auth and drops `client_id` from the token request, which the Pollinations
   token endpoint rejects.
-- `OAUTH_SCOPES=profile`: email is only returned with that scope. A user who
-  unticks "profile" on the consent screen cannot log in.
+- `OAUTH_SCOPES=profile computer connectors`: email is only returned with
+  `profile`. A user who unticks "profile" on the consent screen cannot log in.
+  `computer` and `connectors` start unticked; without them the user's key
+  can't use the Computer or Connectors MCP servers.
 - There is no refresh grant. The consent key expiry (`OAUTH_AUTHORIZE_PARAMS`)
   is the re-login interval for API access.
 

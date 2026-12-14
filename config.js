@@ -69,7 +69,9 @@ export function settings(t) {
         OAUTH_CODE_CHALLENGE_METHOD: "S256",
         OPENID_PROVIDER_URL: `${t.ENTER_URL}/.well-known/oauth-authorization-server`,
         OPENID_REDIRECT_URI: `${t.WEBUI_URL}/oauth/oidc/callback`,
-        OAUTH_SCOPES: "profile",
+        // computer and connectors let tools reach the user's Computer and
+        // connected accounts; the user ticks them on the consent screen.
+        OAUTH_SCOPES: "profile computer connectors",
         OAUTH_USERNAME_CLAIM: "name",
         OAUTH_EMAIL_CLAIM: "email",
         OAUTH_PICTURE_CLAIM: "picture",
